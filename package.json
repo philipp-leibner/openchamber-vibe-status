@@ -1,0 +1,47 @@
+{
+  "name": "openchamber-vibe-status",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "license": "MIT",
+  "description": "OpenChamber Usage-page card for the Mistral Vibe monthly allowance (plan, usage, reset date), plus a rail panel that shows the same numbers and selects Vibe's default model.",
+  "openchamber": {
+    "apiVersion": 1,
+    "engines": {
+      "openchamber": ">=1.22.0"
+    },
+    "contributes": {
+      "panel": {
+        "id": "vibe",
+        "name": "Mistral Vibe",
+        "icon": "cpu",
+        "entry": "panel/index.html"
+      },
+      "service": {
+        "entry": "service/main.js",
+        "runtime": "host",
+        "provides": [
+          "quota"
+        ],
+        "permissions": {
+          "exec": [
+            "python3"
+          ]
+        }
+      },
+      "quota": {
+        "providers": []
+      }
+    }
+  },
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "test": "node scripts/smoke.mjs"
+  },
+  "dependencies": {
+    "@openchamber/sdk": "2.8.1"
+  },
+  "devDependencies": {
+    "esbuild": "^0.24.0"
+  }
+}

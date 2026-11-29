@@ -1,0 +1,73 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Mistral Vibe</title>
+<style>
+  :root { color-scheme: light dark; }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; padding: 0; }
+  body {
+    font-family: var(--oc-font, system-ui, sans-serif);
+    font-size: 0.857rem;
+    line-height: 1.5;
+    color: var(--oc-fg, inherit);
+    background: transparent;
+    padding: 12px;
+  }
+  h1 { font-size: 0.929rem; margin: 0 0 10px; display: flex; align-items: center; gap: 6px; }
+  .muted { color: var(--oc-muted, #888); }
+  .row { display: flex; justify-content: space-between; gap: 8px; margin: 2px 0; }
+  .row .k { color: var(--oc-muted, #888); }
+  .row .v { font-variant-numeric: tabular-nums; }
+  .bar { height: 6px; border-radius: 3px; background: var(--oc-muted-surface, rgba(128,128,128,0.2)); overflow: hidden; margin: 6px 0 2px; }
+  .bar > i { display: block; height: 100%; border-radius: 3px; background: var(--oc-primary, #6aa); transition: width 0.3s; }
+  .bar > i.warn { background: var(--oc-warning, #ca0); }
+  .bar > i.over { background: var(--oc-error, #c44); }
+  hr { border: none; border-top: 1px solid var(--oc-border, rgba(128,128,128,0.3)); margin: 12px 0; }
+  label { display: block; color: var(--oc-muted, #888); font-size: 0.8rem; margin: 10px 0 4px; }
+  select {
+    width: 100%; padding: 6px 8px; border-radius: 6px;
+    border: 1px solid var(--oc-border, rgba(128,128,128,0.4));
+    background: var(--oc-elevated, transparent); color: var(--oc-fg, inherit);
+    font-family: inherit; font-size: 0.857rem;
+  }
+  button {
+    margin-top: 10px; width: 100%; padding: 6px 10px; border-radius: 6px; cursor: pointer;
+    border: 1px solid var(--oc-border, rgba(128,128,128,0.4));
+    background: var(--oc-elevated, transparent); color: var(--oc-fg, inherit);
+    font-family: inherit; font-size: 0.857rem;
+  }
+  button:disabled { opacity: 0.5; cursor: default; }
+  .error {
+    margin-top: 10px; padding: 8px 10px; border-radius: 6px; font-size: 0.8rem;
+    background: color-mix(in srgb, var(--oc-error, #c44) 12%, transparent);
+    border: 1px solid color-mix(in srgb, var(--oc-error, #c44) 40%, transparent);
+  }
+  .hint { margin-top: 6px; font-size: 0.75rem; color: var(--oc-subtle, var(--oc-muted, #888)); }
+</style>
+</head>
+<body>
+  <h1>Mistral Vibe <span id="plan" class="muted"></span></h1>
+
+  <div id="budget">
+    <div class="bar"><i id="fill"></i></div>
+    <div class="row"><span class="k" id="left-label">allowance</span><span class="v" id="left-value"></span></div>
+    <div class="row"><span class="k">resets</span><span class="v" id="reset"></span></div>
+    <div class="row"><span class="k">pay-as-you-go</span><span class="v" id="payg"></span></div>
+  </div>
+
+  <hr />
+
+  <label for="model">Default model (global &mdash; applied at Vibe's next turn)</label>
+  <select id="model"></select>
+  <div class="hint" id="model-hint"></div>
+  <button id="apply" hidden>Save as Vibe default</button>
+
+  <button id="refresh">Refresh</button>
+  <div class="error" id="error" hidden></div>
+
+  <script src="main.js"></script>
+</body>
+</html>
