@@ -14,7 +14,7 @@
       "panel": {
         "id": "vibe",
         "name": "Mistral Vibe",
-        "icon": "cpu",
+        "icon": "logo.svg",
         "entry": "panel/index.html"
       },
       "service": {
