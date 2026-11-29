@@ -70,7 +70,7 @@ function render(state: State): void {
     $.leftValue.textContent = 'not reported';
   }
   $.reset.textContent = state.resetAt
-    ? new Date(state.resetAt * 1000).toLocaleString(undefined, {
+    ? new Date(state.resetAt).toLocaleString(undefined, {
         dateStyle: 'medium',
         timeStyle: 'short',
       })

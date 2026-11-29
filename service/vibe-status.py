@@ -98,12 +98,14 @@ async def read_billing():
     out["initialBudget"] = float(budget.initial_budget)
     if budget.reset_at:
         reset = budget.reset_at
+        # Epoch MILLISECONDS: the Usage page derives its countdown and the
+        # formatted reset string from this field as a JS timestamp.
         if hasattr(reset, "timestamp"):
-            out["resetAt"] = int(reset.timestamp())
+            out["resetAt"] = int(reset.timestamp() * 1000)
         else:
             from datetime import datetime
 
-            out["resetAt"] = int(datetime.fromisoformat(str(reset).replace("Z", "+00:00")).timestamp())
+            out["resetAt"] = int(datetime.fromisoformat(str(reset).replace("Z", "+00:00")).timestamp() * 1000)
     if budget.payg_enabled is not None:
         out["budgetPaygEnabled"] = bool(budget.payg_enabled)
     return out, None
