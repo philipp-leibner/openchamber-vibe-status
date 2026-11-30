@@ -1,12 +1,14 @@
 // Smoke test for the openchamber-vibe-status service.
 //
-// Phase A (real VIBE_HOME, READ-ONLY): manifest shape, auth, the quota
-// envelope against the SDK's real validator, /state and /quota against the
-// live billing state.
+// Phase A (real VIBE_HOME, read-only): manifest via the SDK's own validator,
+// auth, the quota envelope against the SDK's real schema, /state and /quota
+// against the live billing state. (Caveat: Vibe's config migrations may still
+// write the real config.toml on a machine with pending migrations — nothing
+// pending on a current install.)
 //
-// Phase B (sandboxed VIBE_HOME): /model pin and unpin — the only test that
-// writes, and it never touches the real config. Verifies the sandbox's
-// config.toml bytes.
+// Phase B (sandboxed VIBE_HOME): /model pin and unpin — the only tests that
+// write, and they never touch the real config. Verifies the sandbox's
+// config.toml bytes, including the unpin-when-not-pinned no-op.
 //
 // Run: node scripts/smoke.mjs   (after `npm run build`)
 
@@ -17,7 +19,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { readQuotaProviderRequest } from '@openchamber/sdk';
-import { quotaProviderSchemasV1 } from '@openchamber/sdk/schemas';
+import { parseManifestJson, quotaProviderSchemasV1 } from '@openchamber/sdk/schemas';
 
 const ROOT = path.join(import.meta.dirname, '..');
 const SERVICE = path.join(ROOT, 'service', 'main.js');
@@ -43,10 +45,10 @@ async function withService(env, fn) {
   let stderr = '';
   child.stderr.on('data', (d) => (stderr += d));
   const base = `http://127.0.0.1:${port}`;
-  const req = (method, p, body) =>
+  const req = (method, p, body, token = TOKEN) =>
     fetch(base + p, {
       method,
-      headers: { authorization: `Bearer ${TOKEN}`, 'content-type': 'application/json' },
+      headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
       body: body === undefined ? undefined : JSON.stringify(body),
     });
   // Host polls /health until 200 (15 s budget).
@@ -73,15 +75,19 @@ async function withService(env, fn) {
 
 // ---------------------------------------------------------------------------
 console.log('manifest:');
-const pkg = JSON.parse(readFileSync(path.join(ROOT, 'package.json'), 'utf8'));
-const oc = pkg.openchamber;
+const pkgRaw = readFileSync(path.join(ROOT, 'package.json'), 'utf8');
+// The host runs its own validator on install; run the same one here so a
+// manifest change that the host would reject (or mis-handle) fails the build
+// instead of the install.
+const manifest = parseManifestJson(pkgRaw);
+assert.ok(manifest.ok, `parseManifestJson: ${JSON.stringify(manifest)}`);
+const oc = JSON.parse(pkgRaw).openchamber;
 assert.equal(oc.apiVersion, 1);
 assert.equal(oc.contributes.panel.id, 'vibe', 'panel.id is the provider suffix');
-assert.match(oc.contributes.panel.icon, /^[a-z0-9-]{1,32}$/);
 assert.equal(oc.contributes.service.entry, 'service/main.js');
 assert.deepEqual(oc.contributes.service.provides, ['quota']);
 assert.deepEqual(oc.contributes.quota.providers, []);
-ok('manifest shape (panel + quota role, no OpenCode credentials claimed)');
+ok('manifest passes the SDK validator (panel + quota role, no OpenCode credentials claimed)');
 
 const envelope = JSON.stringify({
   v: 1,
@@ -96,18 +102,23 @@ ok('quota envelope parses with the SDK validator');
 // ---------------------------------------------------------------------------
 console.log('phase A — real VIBE_HOME, read-only:');
 await withService({}, async (req, base) => {
-  // Auth: a wrong bearer is 401, health included.
+  // Auth: a wrong bearer is 401 on every route, health included.
   const authRes = await fetch(`${base}/health`, {
     headers: { authorization: 'Bearer wrong' },
   });
-  assert.equal(authRes.status, 401, 'wrong bearer is rejected');
-  ok('bearer auth enforced');
+  assert.equal(authRes.status, 401, 'wrong bearer is rejected on /health');
+  const stateAuth = await req('GET', '/state', undefined, 'wrong');
+  assert.equal(stateAuth.status, 401, 'wrong bearer is rejected on /state');
+  const modelAuth = await req('POST', '/model', { alias: 'x' }, 'wrong');
+  assert.equal(modelAuth.status, 401, 'wrong bearer is rejected on /model');
+  ok('bearer auth enforced (health, state, model)');
 
   const stateRes = await req('GET', '/state');
   assert.equal(stateRes.status, 200);
   const state = await stateRes.json();
   assert.ok(Array.isArray(state.models) && state.models.length > 0, 'model list non-empty');
   assert.ok(state.models.every((m) => typeof m.alias === 'string' && typeof m.name === 'string'));
+  assert.ok(state.models.every((m) => m.context === null || typeof m.context === 'number'));
   assert.equal(typeof state.active, 'string');
   assert.equal(typeof state.pinned, 'boolean');
   assert.equal(typeof state.at, 'number');
@@ -124,8 +135,11 @@ await withService({}, async (req, base) => {
     const w = data.usage.windows.monthly;
     assert.equal(typeof w.usedPercent, 'number');
     assert.equal(typeof w.resetAt, 'number');
+    // resetAt is epoch MILLISECONDS (a JS timestamp) — sanity-check the era.
+    const reset = new Date(w.resetAt);
+    assert.ok(reset.getFullYear() >= 2026 && reset.getFullYear() < 2100, `resetAt era: ${reset}`);
     ok(
-      `quota card: ${data.planLabel} used=${w.usedPercent}% reset=${new Date(w.resetAt * 1000).toISOString()}`
+      `quota card: ${data.planLabel} used=${w.usedPercent}% reset=${reset.toISOString()}`
     );
   } else {
     assert.ok(data.error, 'no windows -> an error is reported');
@@ -175,6 +189,14 @@ await withService({ VIBE_HOME: sbx }, async (req) => {
   assert.doesNotMatch(readFileSync(path.join(sbx, 'config.toml'), 'utf8'), /active_model/);
   ok('unpin removes the key (config falls back to the account default)');
 
+  // Unpin again: the no-op branch — ok, and the file is untouched.
+  const before = readFileSync(path.join(sbx, 'config.toml'));
+  const noop = await (await req('POST', '/model', { alias: '' })).json();
+  assert.equal(noop.ok, true, `unpin no-op ok (${noop.error?.message})`);
+  assert.equal(noop.state.pinned, false);
+  assert.deepEqual(readFileSync(path.join(sbx, 'config.toml')), before, 'no-op leaves the file identical');
+  ok('unpin when not pinned is a no-op (config bytes unchanged)');
+
   // Bad bodies.
   const malformed = await req('POST', '/model', {});
   assert.equal(malformed.status, 400);
@@ -194,6 +216,23 @@ await withService({ VIBE_HOME: sbx }, async (req) => {
   }
   ok(`sandbox quota coherent (ok=${quota.data.ok})`);
 });
-
 rmSync(sbx, { recursive: true, force: true });
+
+// ---------------------------------------------------------------------------
+console.log('phase C — VIBE_PYTHON override:');
+{
+  await withService(
+    // The override's python (node) cannot import vibe: the assertion is that
+    // the reader RAN with it (a reader failure, not "could not find the
+    // python"), proving the override is honored end to end.
+    { VIBE_PYTHON: process.execPath },
+    async (req) => {
+      const body = await (await req('POST', '/model', { alias: 'x' })).json();
+      assert.match(body.error.message, /Vibe reader failed/, 'override honored (reader ran, failed)');
+      assert.doesNotMatch(body.error.message, /Could not find the python/);
+      ok('VIBE_PYTHON is used when set');
+    }
+  );
+}
+
 console.log(`\nsmoke: ${passed} checks passed`);

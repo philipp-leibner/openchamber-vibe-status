@@ -37,6 +37,10 @@ function setBusy(busy: boolean): void {
   $.apply.disabled = busy;
 }
 
+// Requests may complete out of order (a slow /state behind a fast /model);
+// only the newest answer may repaint or clear the busy state.
+let seq = 0;
+
 function showError(message: string | undefined): void {
   $.error.hidden = !message;
   if (message) $.error.textContent = message;
@@ -81,7 +85,7 @@ function render(state: State): void {
   // Model
   const select = $.model;
   select.textContent = '';
-  const unpin = new Option(state.pinned ? 'Account default (unpinned)' : 'Account default (unpinned)', '');
+  const unpin = new Option(state.pinned ? 'Account default (unpinned)' : 'Account default (current)', '');
   select.add(unpin);
   for (const model of state.models) {
     const option = new Option(
@@ -104,21 +108,25 @@ function render(state: State): void {
 }
 
 async function load(): Promise<void> {
+  const id = ++seq;
   setBusy(true);
   try {
     const { status, body } = await host.serviceRequest({ method: 'GET', path: '/state' });
     if (status !== 200) throw new Error(`service answered ${status}`);
+    if (id !== seq) return; // a newer request superseded this one
     render(JSON.parse(body) as State);
   } catch (err) {
+    if (id !== seq) return;
     showError(err instanceof HostRequestError ? err.message : String(err));
   } finally {
-    setBusy(false);
+    if (id === seq) setBusy(false);
   }
 }
 
 $.refresh.onclick = () => void load();
 
 $.apply.onclick = async () => {
+  const id = ++seq;
   const alias = $.model.value;
   setBusy(true);
   try {
@@ -129,11 +137,13 @@ $.apply.onclick = async () => {
     });
     const result = JSON.parse(body) as { ok: boolean; state?: State; error?: { message?: string } };
     if (!result.ok) throw new Error(result.error?.message ?? 'writing the model failed');
+    if (id !== seq) return; // a newer request superseded this one
     render(result.state as State);
   } catch (err) {
+    if (id !== seq) return;
     showError(err instanceof HostRequestError ? err.message : String(err));
   } finally {
-    setBusy(false);
+    if (id === seq) setBusy(false);
   }
 };
 

@@ -15,20 +15,16 @@
 // process boundary.
 //
 // Interpreter resolution (VIBE_PYTHON override, then the `vibe` /
-// `vibe-acp` binaries on PATH followed into their venv, then the default
-// uv-tool location) mirrors the opencode-vibe-acp plugin so both work
-// from any install layout.
+// `vibe-acp` binaries on PATH followed into their venv, then a
+// `mistral-vibe` tool directory under the uv tool roots) mirrors the
+// opencode-vibe-acp plugin so both work from any install layout.
 
 import http from 'node:http';
-import { execFile } from 'node:child_process';
-import { accessSync, constants, readlinkSync, statSync } from 'node:fs';
+import { ChildProcess, execFile } from 'node:child_process';
+import { accessSync, closeSync, constants, openSync, readdirSync, readSync, readlinkSync, statSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { promisify } from 'node:util';
-import { QUOTA_PROVIDER_PATH, createServiceHost, readQuotaProviderRequest } from '@openchamber/sdk';
-
-const execFileAsync = promisify(execFile);
-const serviceHost = createServiceHost({ env: process.env });
+import { QUOTA_PROVIDER_PATH, readQuotaProviderRequest } from '@openchamber/sdk';
 
 const PORT = Number(process.env.OPENCHAMBER_SERVICE_PORT);
 const TOKEN = process.env.OPENCHAMBER_SERVICE_TOKEN ?? '';
@@ -36,6 +32,18 @@ if (!Number.isInteger(PORT) || PORT <= 0 || !TOKEN) {
   console.error('OPENCHAMBER_SERVICE_PORT and OPENCHAMBER_SERVICE_TOKEN are required');
   process.exit(1);
 }
+
+// Fail loud: an unhandled crash in a request handler must end the process,
+// so the host's lifecycle sees `failed` and re-spawns it — not a zombie that
+// stops answering /health.
+process.on('uncaughtException', (err) => {
+  console.error('uncaughtException:', err);
+  process.exit(1);
+});
+process.on('unhandledRejection', (err) => {
+  console.error('unhandledRejection:', err);
+  process.exit(1);
+});
 
 const SCRIPT = path.join(path.dirname(new URL(import.meta.url).pathname), 'vibe-status.py');
 /** One reader is at a time: Vibe's orchestrator locks its config anyway, and a queued second reader would only make the panel look dead. */
@@ -85,18 +93,43 @@ function symlinkTarget(binary: string): string | null {
   }
 }
 
-function isDirectory(p: string): boolean {
-  try {
-    return statSync(p).isDirectory();
-  } catch {
-    return false;
+/** First executable `name` in the tool's `bin/` — the console script itself. */
+function binScript(binDir: string): string | null {
+  for (const name of ['vibe-acp', 'vibe']) {
+    const p = path.join(binDir, name);
+    try {
+      accessSync(p, constants.X_OK);
+      if (statSync(p).isFile()) return p;
+    } catch {
+      // keep looking
+    }
   }
+  return null;
+}
+
+/** The venv python of a tool directory (`…/tools/mistral-vibe`), if it has one. */
+function pythonForToolDir(toolDir: string): string | null {
+  const binDir = path.join(toolDir, 'bin');
+  for (const name of ['python', 'python3']) {
+    const p = path.join(binDir, name);
+    try {
+      accessSync(p, constants.X_OK);
+      if (statSync(p).isFile()) return p;
+    } catch {
+      // keep looking
+    }
+  }
+  // Last resort: the console script's own shebang names its interpreter.
+  const script = binScript(binDir);
+  return script ? shebangPython(script) : null;
 }
 
 /**
  * Follow the binary's symlink chain into its venv and answer the venv's
- * `bin/python`. A tool installed outside uv (or a binary without a venv)
- * answers `null`.
+ * python. On a uv-tool install the chain ends at the venv's `bin/vibe`
+ * console script (a plain file), so the python is either the sibling
+ * `bin/python` or the script's shebang interpreter. A tool installed
+ * outside a venv answers `null`.
  */
 function pythonForBinary(binary: string): string | null {
   let current = binary;
@@ -110,14 +143,49 @@ function pythonForBinary(binary: string): string | null {
       current = resolved;
       continue;
     }
-    // `resolved` is the venv's bin/vibe(-acp); the venv's python is beside it.
+    // `resolved` is a regular file: the venv's bin/vibe(-acp).
     const binDir = path.dirname(resolved);
-    const candidate = path.join(binDir, 'python');
+    const sibling = path.join(binDir, 'python');
     try {
-      accessSync(candidate, constants.X_OK);
-      return candidate;
+      if (accessSync(sibling, constants.X_OK) && statSync(sibling).isFile()) return sibling;
     } catch {
-      return null;
+      // fall through to the shebang
+    }
+    return shebangPython(resolved);
+  }
+}
+
+/** Read a script's `#!<interpreter>` line and answer that interpreter if it exists and runs. */
+function shebangPython(script: string): string | null {
+  let fd: number | undefined;
+  try {
+    fd = openSync(script, 'r');
+    const buf = Buffer.alloc(256);
+    const n = readSync(fd, buf, 0, buf.length, 0);
+    const line = buf.subarray(0, n).toString('utf8').split('\n', 1)[0] ?? '';
+    if (!line.startsWith('#!')) return null;
+    const argv = line.slice(2).trim().split(/\s+/);
+    for (const candidate of argv) {
+      if (!candidate) continue;
+      const bin = path.basename(candidate);
+      if (!/^python3(\.\d+)?$/.test(bin) && bin !== 'python') continue;
+      try {
+        accessSync(candidate, constants.X_OK);
+        if (statSync(candidate).isFile()) return candidate;
+      } catch {
+        // try the next argv element
+      }
+    }
+    return null;
+  } catch {
+    return null;
+  } finally {
+    if (fd !== undefined) {
+      try {
+        closeSync(fd);
+      } catch {
+        // already closed
+      }
     }
   }
 }
@@ -138,11 +206,40 @@ function which(name: string): string | null {
 }
 
 /**
+ * Scan the uv-tool directory for a `mistral-vibe` install (any python
+ * version) or, in a custom `UV_TOOL_DIR`, any `*mistral-vibe*` install.
+ * This is the layout `uv tool install` actually creates; a hardcoded
+ * path would only cover the stock case.
+ */
+function uvToolDirPython(): string | null {
+  const roots: string[] = [];
+  const uvDir = process.env.UV_TOOL_DIR?.trim();
+  if (uvDir) roots.push(uvDir);
+  roots.push(path.join(os.homedir(), '.local', 'share', 'uv', 'tools'));
+  for (const root of roots) {
+    let entries: string[] = [];
+    try {
+      entries = readdirSync(root);
+    } catch {
+      continue;
+    }
+    const exact = path.join(root, 'mistral-vibe');
+    const candidates = [exact, ...entries.filter((e) => e !== 'mistral-vibe' && e.includes('mistral-vibe')).map((e) => path.join(root, e))];
+    for (const dir of candidates) {
+      const python = pythonForToolDir(dir);
+      if (python) return python;
+    }
+  }
+  return null;
+}
+
+/**
  * Resolve the python that can `import vibe`. The venv of `mistral-vibe`
  * owns that module; the order is:
- *   1. `VIBE_PYTHON` (explicit override),
+ *   1. `VIBE_PYTHON` (explicit override; only settable when the service
+ *      is run by hand — the host passes a fixed env),
  *   2. the venv a `vibe` or `vibe-acp` on PATH is a symlink into,
- *   3. the default uv-tool location under `$HOME`.
+ *   3. a `mistral-vibe` tool directory under the uv tool roots.
  * Answers null when nothing qualifies; the caller then reports the
  * actionable install hint.
  */
@@ -155,13 +252,7 @@ function resolvePython(): string | null {
     const python = pythonForBinary(binary);
     if (python) return python;
   }
-  const uvDefault = path.join(os.homedir(), '.local', 'share', 'uv', 'tools', 'mistral-vibe', 'bin', 'python');
-  try {
-    accessSync(uvDefault, constants.X_OK);
-    return uvDefault;
-  } catch {
-    return null;
-  }
+  return uvToolDirPython();
 }
 
 // ---------------------------------------------------------------------------
@@ -181,31 +272,67 @@ function parseReaderOutput(raw: string): Record<string, unknown> {
   }
 }
 
+/** The python reader's own budget: it must end BEFORE the host's 20 s quota
+ * deadline (QUOTA_PROVIDER_TIMEOUT_MS), so the service always answers inside
+ * the host's budget with a clean JSON error instead of the host giving up
+ * on a call that is still running (a model write in that window could land
+ * after the panel already showed an error). */
+const READER_TIMEOUT_MS = 18_000;
+
+/** In-flight python children: on SIGTERM (host quit, uninstall, the 10-minute
+ * idle stop) they must die with the service, not be orphaned mid keyring read. */
+const liveChildren = new Set<ChildProcess>();
+
+/** A reader via execFile, with the child registered for the SIGTERM kill. */
+function runReader(python: string, args: string[]): Promise<{ stdout: string }> {
+  return new Promise((resolve, reject) => {
+    const child = execFile(
+      python,
+      args,
+      {
+        timeout: READER_TIMEOUT_MS,
+        maxBuffer: 4 * 1024 * 1024,
+        // The reader must see the user's home (keyring, ~/.vibe), never the
+        // service's.
+        env: { ...process.env, HOME: process.env.HOME ?? os.homedir() },
+      },
+      (err, stdout) => {
+        if (err) reject(err);
+        else resolve({ stdout });
+      }
+    );
+    liveChildren.add(child);
+    child.on('exit', () => liveChildren.delete(child));
+  });
+}
+
 async function readVibe(op: 'read' | 'models' | 'set-model', alias?: string): Promise<Record<string, unknown>> {
   const python = resolvePython();
   if (!python) {
     return {
       error:
-        'Could not find the python of an installed mistral-vibe. Install it (uv tool install --python 3.12 mistral-vibe) or set VIBE_PYTHON to its python.',
+        'Could not find the python of an installed mistral-vibe. Install it (uv tool install --python 3.12 mistral-vibe); if it is installed somewhere unusual, run the service manually with VIBE_PYTHON pointed at its python.',
     };
   }
   const args = [SCRIPT, op];
   if (op === 'set-model' && alias !== undefined) args.push(alias);
   try {
-    const { stdout } = await execFileAsync(python, args, {
-      timeout: 30_000,
-      maxBuffer: 4 * 1024 * 1024,
-      // The reader must see the user's home (keyring, ~/.vibe), never the
-      // service's.
-      env: { ...process.env, HOME: process.env.HOME ?? os.homedir() },
-    });
+    const { stdout } = await runReader(python, args);
     return parseReaderOutput(stdout);
   } catch (err) {
-    const e = err as { code?: number; message?: string };
-    const detail = e.code === undefined && e.message ? ` (${e.message.split('\n')[0]})` : '';
+    const e = err as { code?: number; killed?: boolean; signal?: string; message?: string };
+    const detail =
+      e.killed || e.signal
+        ? ` (timed out after ${READER_TIMEOUT_MS / 1000} s)`
+        : e.code === undefined && e.message
+          ? ` (${e.message.split('\n')[0]})`
+          : '';
     return { error: `The Vibe reader failed${detail}. Check that mistral-vibe is installed and working (vibe --version).` };
   }
 }
+
+/** The billing half of a state — the parts a model write does not refresh. */
+const BILLING_KEYS = ['plan', 'usagePercent', 'initialBudget', 'resetAt', 'paygEnabled', 'budgetPaygEnabled'] as const;
 
 function toState(parts: Array<Record<string, unknown> | undefined | null>): State {
   const state: State = { models: [], active: '', pinned: false, at: Date.now() };
@@ -217,10 +344,18 @@ function toState(parts: Array<Record<string, unknown> | undefined | null>): Stat
     if (typeof p.paygEnabled === 'boolean') state.paygEnabled = p.paygEnabled;
     if (typeof p.budgetPaygEnabled === 'boolean') state.budgetPaygEnabled = p.budgetPaygEnabled;
     if (Array.isArray(p.models)) {
-      state.models = p.models.filter(
-        (m): m is Model =>
-          typeof m === 'object' && m !== null && typeof (m as Model).alias === 'string'
-      );
+      state.models = p.models
+        .filter(
+          (m): m is Record<string, unknown> =>
+            typeof m === 'object' && m !== null && typeof (m as { alias?: unknown }).alias === 'string'
+        )
+        .map((m) => ({
+          alias: m.alias as string,
+          // A model entry missing display fields must not render "undefined".
+          name: typeof m.name === 'string' && m.name ? m.name : (m.alias as string),
+          context: typeof m.context === 'number' ? m.context : null,
+          thinking: Array.isArray(m.thinking) ? (m.thinking.filter((t) => typeof t === 'string') as string[]) : [],
+        }));
     }
     if (typeof p.active === 'string') state.active = p.active;
     if (typeof p.pinned === 'boolean') state.pinned = p.pinned;
@@ -230,10 +365,18 @@ function toState(parts: Array<Record<string, unknown> | undefined | null>): Stat
   return state;
 }
 
-/** Billing + model state, one reader each (the two share no state, so both are needed). */
+/** Billing + model state, one reader each (the two share no state, so both
+ * are needed). When a fresh read yields nothing usable but a previous
+ * readout exists, the previous one is served with a note — a transient
+ * billing outage must not blank a card that had numbers a minute ago. */
 async function freshState(): Promise<State> {
   const [billing, models] = await Promise.all([readVibe('read'), readVibe('models')]);
   const state = toState([billing, models]);
+  if (lastRead && state.models.length === 0 && state.usagePercent === undefined && state.error) {
+    const stale: State = { ...lastRead.state, at: Date.now() };
+    stale.error = `${state.error} (showing the last good readout.)`;
+    return stale;
+  }
   lastRead = { at: Date.now(), state };
   return state;
 }
@@ -249,6 +392,27 @@ function json(res: http.ServerResponse, status: number, body: unknown): void {
     'content-length': Buffer.byteLength(payload),
   });
   res.end(payload);
+}
+
+/** POST bodies are bounded before they are parsed: a local process with the
+ * bearer must not be able to pin the service's memory with a streamed body. */
+const BODY_MAX = 256 * 1024;
+
+function readBody(req: http.IncomingMessage, res: http.ServerResponse, onBody: (raw: string) => void): void {
+  let raw = '';
+  let aborted = false;
+  req.on('data', (chunk: Buffer) => {
+    if (aborted) return;
+    raw += chunk;
+    if (raw.length > BODY_MAX) {
+      aborted = true;
+      json(res, 413, { ok: false, error: { message: 'body too large' } });
+      req.destroy();
+    }
+  });
+  req.on('end', () => {
+    if (!aborted) onBody(raw);
+  });
 }
 
 const server = http.createServer((req, res) => {
@@ -269,11 +433,7 @@ const server = http.createServer((req, res) => {
   // The quota role: OpenChamber posts one usage.read per card refresh and
   // shares concurrent refreshes into one call.
   if (req.method === 'POST' && url.pathname === QUOTA_PROVIDER_PATH) {
-    let raw = '';
-    req.on('data', (chunk) => {
-      raw += chunk;
-    });
-    req.on('end', () => {
+    readBody(req, res, (raw) => {
       const parsed = readQuotaProviderRequest(raw);
       if (!parsed) {
         json(res, 400, { ok: false, error: { message: 'malformed quota request' } });
@@ -292,11 +452,12 @@ const server = http.createServer((req, res) => {
         if (state.usagePercent !== undefined || state.resetAt !== undefined) {
           const limit = state.initialBudget;
           const percent = state.usagePercent ?? 0;
+          const left = limit !== undefined ? Math.max(0, (limit * (100 - percent)) / 100) : null;
           windows['monthly'] = {
             usedPercent: state.usagePercent ?? null,
             resetAt: state.resetAt ?? null,
             valueLabel:
-              limit !== undefined ? `${(limit * (100 - percent)) / 100 >= 0 ? ((limit * (100 - percent)) / 100).toFixed(1) : '0'} / ${limit} left` : null,
+              limit !== undefined && left !== null ? `${left.toFixed(1)} / ${limit} left` : null,
             value:
               limit !== undefined
                 ? { kind: 'spend', spent: (limit * percent) / 100, limit }
@@ -337,11 +498,7 @@ const server = http.createServer((req, res) => {
   }
 
   if (req.method === 'POST' && url.pathname === '/model') {
-    let raw = '';
-    req.on('data', (chunk) => {
-      raw += chunk;
-    });
-    req.on('end', () => {
+    readBody(req, res, (raw) => {
       void (async () => {
         let alias: string | undefined;
         try {
@@ -359,7 +516,15 @@ const server = http.createServer((req, res) => {
           json(res, 200, { ok: false, error: { message: result.error } });
           return;
         }
-        const merged = toState([lastRead?.state, result]);
+        // A successful write refreshes the model half only; drop the billing
+        // half of the cached readout (it is stale and may carry an error a
+        // successful action should have cleared).
+        const stale = lastRead?.state ? { ...lastRead.state } : undefined;
+        if (stale) {
+          for (const key of BILLING_KEYS) delete stale[key];
+          delete stale.error;
+        }
+        const merged = toState([stale, result]);
         lastRead = { at: Date.now(), state: merged };
         json(res, 200, { ok: true, state: lastRead.state });
       })().catch((err) => {
@@ -375,3 +540,21 @@ const server = http.createServer((req, res) => {
 server.listen(PORT, '127.0.0.1', () => {
   console.log(`vibe-status service listening on 127.0.0.1:${PORT}`);
 });
+
+// The host sends SIGTERM on quit and uninstall, and kills the service after
+// the idle timeout: in-flight python readers die with the service instead of
+// being orphaned mid keyring/billing call.
+for (const signal of ['SIGTERM', 'SIGINT'] as const) {
+  process.on(signal, () => {
+    for (const child of liveChildren) {
+      try {
+        child.kill('SIGKILL');
+      } catch {
+        // already gone
+      }
+    }
+    liveChildren.clear();
+    server.close();
+    process.exit(0);
+  });
+}
