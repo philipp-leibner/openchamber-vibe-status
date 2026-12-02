@@ -78,3 +78,11 @@ Extensions. No OpenCode credentials are involved — Vibe's sign-in lives in
   Vibe's orchestrator; unknown aliases are refused with the list of
   available models, and a dangling pin Vibe itself would demote is never
   written by the panel.
+
+## License
+
+MIT, see [LICENSE](LICENSE). The built bundles include
+[@openchamber/sdk](https://github.com/openchamber/openchamber) (MIT); its
+notice is in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md). The Mistral
+mark in `logo.svg` belongs to Mistral AI; it is used only to identify the
+Mistral Vibe integration.
