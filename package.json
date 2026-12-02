@@ -31,6 +31,9 @@
       },
       "quota": {
         "providers": []
+      },
+      "providerLogos": {
+        "vibe": "logo.svg"
       }
     }
   },
