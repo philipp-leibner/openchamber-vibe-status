@@ -17,6 +17,8 @@ numbers and a selector for **Vibe's default model**.
   and conflict handling included). This is a *global, durable* change — the
   same as picking a model in Vibe itself, applied at Vibe's next turn.
   Selecting "Account default (unpinned)" removes the pin.
+- **Provider logo** — the Mistral mark (`logo.svg`) for the `vibe`
+  provider that the `opencode-vibe-acp` plugin registers (`contributes.providerLogos`).
 
 ## Prerequisites
 
