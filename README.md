@@ -1,43 +1,36 @@
 # openchamber-vibe-status
 
-OpenChamber extension: the **Mistral Vibe** card in OpenChamber's Usage page
-(plan, monthly allowance, reset date), plus a rail panel with the same
-numbers and a selector for **Vibe's default model**.
+An OpenChamber extension for Mistral Vibe. It adds a Vibe card to OpenChamber's Usage page with your plan, the monthly allowance and the reset date. It also adds a rail panel that shows the same numbers and lets you pick Vibe's default model.
 
-## What it is
+## What it adds
 
-- **Usage-page card** — the extension contributes OpenChamber's *quota
-  provider* role for provider `ext-vibe`. The Usage page (and the header,
-  Work Status, phone and tray surfaces) asks the host service for
-  `usage.read` and renders the result. The allowance is read from Vibe's own
-  billing gateway; no Vibe tokens cross the process boundary.
-- **Rail panel** — `Mistral Vibe` under Extensions: the same budget readout
-  plus a model selector. Choosing a model writes `active_model` into
-  `~/.vibe/config.toml` **through Vibe's own config orchestrator** (layering
-  and conflict handling included). This is a *global, durable* change — the
-  same as picking a model in Vibe itself, applied at Vibe's next turn.
-  Selecting "Account default (unpinned)" removes the pin.
-- **Provider logo** — the Mistral mark (`logo.svg`) for the `vibe`
-  provider that the `opencode-vibe-acp` plugin registers (`contributes.providerLogos`).
+### Usage card
+
+The extension takes OpenChamber's quota provider role for the provider `ext-vibe`. The Usage page asks the extension's service for `usage.read` and shows the answer. So do the header, Work Status, the phone view and the tray. The service reads the allowance from Vibe's own billing gateway. No Vibe tokens leave Vibe's process.
+
+### Rail panel
+
+The panel is called `Mistral Vibe` and sits under Extensions. It shows the same budget numbers and a model selector. When you pick a model, the panel writes `active_model` into `~/.vibe/config.toml`. It writes through Vibe's own config orchestrator, which also handles config layers and conflicts.
+
+This change is global and stays. It has the same effect as picking a model in Vibe itself, and it applies from Vibe's next turn. "Account default (unpinned)" removes the pin.
+
+### Provider logo
+
+The extension gives the `vibe` provider the Mistral mark (`logo.svg`). The `opencode-vibe-acp` plugin registers that provider. The logo comes in through `contributes.providerLogos`.
 
 ## Prerequisites
 
-- Node.js (any current version) to build.
-- Python 3.12 + [`uv`](https://docs.astral.sh/uv/) with Vibe installed:
+- Node.js, any current version, to build.
+- Python 3.12 and [`uv`](https://docs.astral.sh/uv/), with Vibe installed:
 
   ```sh
   uv tool install --python 3.12 mistral-vibe
   ```
 
-  The extension resolves the python that runs its reader at runtime, in
-  this order:
-  1. `VIBE_PYTHON` — only effective when the service is run **by hand**;
-     the OpenChamber host starts services with a fixed environment and does
-     not pass user env vars;
-  2. a `vibe` or `vibe-acp` on `PATH` followed into its venv (symlink chain,
-     then the venv's `bin/python` or the console script's shebang);
-  3. a `mistral-vibe` tool directory under the uv tool roots
-     (`$UV_TOOL_DIR`, then `~/.local/share/uv/tools`) — any python version.
+  The extension runs its reader with Vibe's own Python. It looks for that Python at runtime, in this order:
+  1. `VIBE_PYTHON`. This works only when you run the service by hand. The OpenChamber host starts services with a fixed environment and does not pass your environment variables.
+  2. A `vibe` or `vibe-acp` on `PATH`. The extension follows the symlinks into its venv and uses the venv's `bin/python` or the console script's shebang.
+  3. A `mistral-vibe` tool directory under the uv tool roots: `$UV_TOOL_DIR` first, then `~/.local/share/uv/tools`. Any Python version works here.
 
 ## Build
 
@@ -47,42 +40,22 @@ npm run build      # bundles service/main.js and panel/main.js
 npm test           # smoke test: real-home read-only phase + sandboxed writes
 ```
 
-The built `service/main.js` and `panel/main.js` are **committed** — the
-host never compiles TypeScript, and the built service imports only
-`node:` builtins (the SDK is inlined). `node_modules` is not needed at
-runtime.
+The repository includes the built `service/main.js` and `panel/main.js`, because the host never compiles TypeScript. The build inlines the SDK, so the service imports only `node:` built-ins. You do not need `node_modules` at runtime.
 
 ## Install
 
-Folder-install into OpenChamber: Settings → Extensions → install from
-path, pointing at this directory (or `POST /api/guests` with
-`{"path": "<this directory>"}`), then approve the `service` capability
-(the approval dialog lists the declared `exec: ["python3"]` permission —
-advisory; the interpreter is actually resolved at runtime as above).
+1. In OpenChamber, open Settings → Extensions and install from a path. Point it at this directory. You can also send `POST /api/guests` with `{"path": "<this directory>"}`.
+2. Approve the `service` capability. The approval dialog lists the declared `exec: ["python"]` permission. That entry is advisory: the extension finds the interpreter at runtime, as described under Prerequisites.
 
-The Usage card appears immediately; the rail panel lands under
-Extensions. No OpenCode credentials are involved — Vibe's sign-in lives in
-`~/.vibe` and the system keyring, untouched.
+The Usage card shows up at once, and the rail panel appears under Extensions. The extension uses no OpenCode credentials. Vibe keeps its sign-in in `~/.vibe` and the system keyring, and the extension does not touch either.
 
-## Behavior notes
+## Behavior
 
-- The service runs on demand: the host starts it for the first quota
-  refresh and stops it ~10 minutes after the last call; a refresh re-spawns
-  it. Each Vibe read is one short-lived python process in Vibe's own venv
-  (60 s read cache in the service).
-- The host gives a quota call 20 s; the service's reader budget is 18 s so
-  it always answers inside the host's deadline, and falls back to the last
-  good readout (flagged) instead of blanking the card on a transient
-  failure.
-- The model write is a single field mutation (`/active_model`) through
-  Vibe's orchestrator; unknown aliases are refused with the list of
-  available models, and a dangling pin Vibe itself would demote is never
-  written by the panel.
+- The service runs on demand. The host starts it for the first quota refresh and stops it about 10 minutes after the last call. The next refresh starts it again.
+- Each Vibe read is one short-lived Python process in Vibe's own venv. The service caches a read for 60 s.
+- The host gives a quota call 20 s. The reader gets 18 s, so the service always answers in time. If a read fails, the card shows the last good readout and flags it. It does not go blank.
+- A model change writes one field (`/active_model`) through Vibe's orchestrator. The panel refuses an unknown alias and lists the available models. It never writes a pin that Vibe would drop as dangling.
 
 ## License
 
-MIT, see [LICENSE](LICENSE). The built bundles include
-[@openchamber/sdk](https://github.com/openchamber/openchamber) (MIT); its
-notice is in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md). The Mistral
-mark in `logo.svg` belongs to Mistral AI; it is used only to identify the
-Mistral Vibe integration.
+MIT, see [LICENSE](LICENSE). The built bundles include [@openchamber/sdk](https://github.com/openchamber/openchamber), which is also MIT. Its notice is in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md). The Mistral mark in `logo.svg` belongs to Mistral AI. This project uses it only to identify the Mistral Vibe integration.
