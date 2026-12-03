@@ -24,6 +24,7 @@ import { ChildProcess, execFile } from 'node:child_process';
 import { accessSync, closeSync, constants, openSync, readdirSync, readSync, readlinkSync, statSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { QUOTA_PROVIDER_PATH, readQuotaProviderRequest } from '@openchamber/sdk';
 
 const PORT = Number(process.env.OPENCHAMBER_SERVICE_PORT);
@@ -45,7 +46,7 @@ process.on('unhandledRejection', (err) => {
   process.exit(1);
 });
 
-const SCRIPT = path.join(path.dirname(new URL(import.meta.url).pathname), 'vibe-status.py');
+const SCRIPT = path.join(path.dirname(fileURLToPath(import.meta.url)), 'vibe-status.py');
 /** One reader is at a time: Vibe's orchestrator locks its config anyway, and a queued second reader would only make the panel look dead. */
 let inflight = Promise.resolve();
 function withSerial<T>(fn: () => Promise<T>): Promise<T> {
@@ -95,7 +96,8 @@ function symlinkTarget(binary: string): string | null {
 
 /** First executable `name` in the tool's `bin/` — the console script itself. */
 function binScript(binDir: string): string | null {
-  for (const name of ['vibe-acp', 'vibe']) {
+  const names = process.platform === 'win32' ? ['vibe-acp.exe', 'vibe.exe'] : ['vibe-acp', 'vibe'];
+  for (const name of names) {
     const p = path.join(binDir, name);
     try {
       accessSync(p, constants.X_OK);
@@ -109,19 +111,26 @@ function binScript(binDir: string): string | null {
 
 /** The venv python of a tool directory (`…/tools/mistral-vibe`), if it has one. */
 function pythonForToolDir(toolDir: string): string | null {
-  const binDir = path.join(toolDir, 'bin');
-  for (const name of ['python', 'python3']) {
-    const p = path.join(binDir, name);
-    try {
-      accessSync(p, constants.X_OK);
-      if (statSync(p).isFile()) return p;
-    } catch {
-      // keep looking
+  const win32 = process.platform === 'win32';
+  // A Windows venv keeps its interpreter in `Scripts\python.exe`; POSIX in `bin/python`.
+  const binDirs = win32 ? ['Scripts', 'bin'] : ['bin'];
+  for (const dirName of binDirs) {
+    const binDir = path.join(toolDir, dirName);
+    for (const name of win32 ? ['python.exe', 'python3.exe'] : ['python', 'python3']) {
+      const p = path.join(binDir, name);
+      try {
+        accessSync(p, constants.X_OK);
+        if (statSync(p).isFile()) return p;
+      } catch {
+        // keep looking
+      }
     }
+    // Last resort: the console script's own shebang names its interpreter.
+    const script = binScript(binDir);
+    const fromShebang = script ? shebangPython(script) : null;
+    if (fromShebang) return fromShebang;
   }
-  // Last resort: the console script's own shebang names its interpreter.
-  const script = binScript(binDir);
-  return script ? shebangPython(script) : null;
+  return null;
 }
 
 /**
@@ -145,7 +154,7 @@ function pythonForBinary(binary: string): string | null {
     }
     // `resolved` is a regular file: the venv's bin/vibe(-acp).
     const binDir = path.dirname(resolved);
-    const sibling = path.join(binDir, 'python');
+    const sibling = path.join(binDir, process.platform === 'win32' ? 'python.exe' : 'python');
     try {
       if (accessSync(sibling, constants.X_OK) && statSync(sibling).isFile()) return sibling;
     } catch {
@@ -193,13 +202,16 @@ function shebangPython(script: string): string | null {
 /** First `name` on PATH (honoring the executable bit), or null. */
 function which(name: string): string | null {
   const dirs = (process.env.PATH ?? '').split(path.delimiter).filter(Boolean);
+  const names = process.platform === 'win32' ? [name, `${name}.exe`] : [name];
   for (const dir of dirs) {
-    const candidate = path.join(dir, name);
-    try {
-      accessSync(candidate, constants.X_OK);
-      if (statSync(candidate).isFile()) return candidate;
-    } catch {
-      // keep looking
+    for (const candidateName of names) {
+      const candidate = path.join(dir, candidateName);
+      try {
+        accessSync(candidate, constants.X_OK);
+        if (statSync(candidate).isFile()) return candidate;
+      } catch {
+        // keep looking
+      }
     }
   }
   return null;
@@ -210,12 +222,24 @@ function which(name: string): string | null {
  * version) or, in a custom `UV_TOOL_DIR`, any `*mistral-vibe*` install.
  * This is the layout `uv tool install` actually creates; a hardcoded
  * path would only cover the stock case.
+ *
+ * `uv tool dir` answers `%APPDATA%\uv\tools` on Windows and
+ * `$XDG_DATA_HOME/uv/tools` (or `~/.local/share/uv/tools`) elsewhere, so
+ * both defaults are covered.
  */
 function uvToolDirPython(): string | null {
-  const roots: string[] = [];
+  const roots = new Set<string>();
   const uvDir = process.env.UV_TOOL_DIR?.trim();
-  if (uvDir) roots.push(uvDir);
-  roots.push(path.join(os.homedir(), '.local', 'share', 'uv', 'tools'));
+  if (uvDir) roots.add(uvDir);
+  if (process.platform === 'win32') {
+    for (const base of [process.env.APPDATA, process.env.LOCALAPPDATA]) {
+      if (base?.trim()) roots.add(path.join(base.trim(), 'uv', 'tools'));
+    }
+  } else {
+    const dataHome = process.env.XDG_DATA_HOME?.trim();
+    if (dataHome) roots.add(path.join(dataHome, 'uv', 'tools'));
+  }
+  roots.add(path.join(os.homedir(), '.local', 'share', 'uv', 'tools'));
   for (const root of roots) {
     let entries: string[] = [];
     try {

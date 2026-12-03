@@ -29,8 +29,8 @@ The extension gives the `vibe` provider the Mistral mark (`logo.svg`). The `open
 
   The extension runs its reader with Vibe's own Python. It looks for that Python at runtime, in this order:
   1. `VIBE_PYTHON`. This works only when you run the service by hand. The OpenChamber host starts services with a fixed environment and does not pass your environment variables.
-  2. A `vibe` or `vibe-acp` on `PATH`. The extension follows the symlinks into its venv and uses the venv's `bin/python` or the console script's shebang.
-  3. A `mistral-vibe` tool directory under the uv tool roots: `$UV_TOOL_DIR` first, then `~/.local/share/uv/tools`. Any Python version works here.
+  2. A `vibe` or `vibe-acp` on `PATH`. The extension follows the symlinks into its venv and uses the venv's `bin/python` (POSIX) or `Scripts\python.exe` (Windows), or the console script's shebang. On Windows `uv` installs a launcher copy rather than a symlink, so this step usually falls through to 3.
+  3. A `mistral-vibe` tool directory under the uv tool roots: `$UV_TOOL_DIR` first, then the platform default (`%APPDATA%\uv\tools` on Windows, `$XDG_DATA_HOME/uv/tools` or `~/.local/share/uv/tools` elsewhere), then `~/.local/share/uv/tools`. Any Python version works here.
 
 ## Build
 
