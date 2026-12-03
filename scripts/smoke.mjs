@@ -86,7 +86,7 @@ assert.equal(oc.apiVersion, 1);
 assert.equal(oc.contributes.panel.id, 'vibe', 'panel.id is the provider suffix');
 assert.equal(oc.contributes.service.entry, 'service/main.js');
 assert.deepEqual(oc.contributes.service.provides, ['quota']);
-assert.deepEqual(oc.contributes.quota.providers, []);
+assert.deepEqual(oc.contributes.quota.providers, ['vibe']);
 ok('manifest passes the SDK validator (panel + quota role, no OpenCode credentials claimed)');
 
 const envelope = JSON.stringify({
