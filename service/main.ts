@@ -311,7 +311,7 @@ async function readVibe(op: 'read' | 'models' | 'set-model', alias?: string): Pr
   if (!python) {
     return {
       error:
-        'Could not find the python of an installed mistral-vibe. Install it (uv tool install --python 3.12 mistral-vibe); if it is installed somewhere unusual, run the service manually with VIBE_PYTHON pointed at its python.',
+        'Could not find the python of an installed mistral-vibe. Install it (uv tool install mistral-vibe); if it is installed somewhere unusual, run the service manually with VIBE_PYTHON pointed at its python.',
     };
   }
   const args = [SCRIPT, op];
