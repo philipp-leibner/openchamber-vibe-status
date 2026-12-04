@@ -21,10 +21,10 @@ The extension gives the `vibe` provider the Mistral mark (`logo.svg`). The `open
 ## Prerequisites
 
 - Node.js, any current version, to build.
-- Python 3.12 and [`uv`](https://docs.astral.sh/uv/), with Vibe installed:
+- Python 3.12 or newer and [`uv`](https://docs.astral.sh/uv/), with Vibe 3.2 installed:
 
   ```sh
-  uv tool install --python 3.12 mistral-vibe
+  uv tool install mistral-vibe
   ```
 
   The extension runs its reader with Vibe's own Python. It looks for that Python at runtime, in this order:
