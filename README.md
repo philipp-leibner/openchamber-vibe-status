@@ -56,6 +56,10 @@ The Usage card shows up at once, and the rail panel appears under Extensions. Th
 - The host gives a quota call 20 s. The reader gets 18 s, so the service always answers in time. If a read fails, the card shows the last good readout and flags it. It does not go blank.
 - A model change writes one field (`/active_model`) through Vibe's orchestrator. The panel refuses an unknown alias and lists the available models. It never writes a pin that Vibe would drop as dangling.
 
+## Versions
+
+Each release is tagged `vX.Y.Z` and listed under [Releases](https://github.com/philipp-leibner/openchamber-vibe-status/releases), with its changes in [CHANGELOG.md](CHANGELOG.md).
+
 ## License
 
 MIT, see [LICENSE](LICENSE). The built bundles include [@openchamber/sdk](https://github.com/openchamber/openchamber), which is also MIT. Its notice is in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md). The Mistral mark in `logo.svg` belongs to Mistral AI. This project uses it only to identify the Mistral Vibe integration.
