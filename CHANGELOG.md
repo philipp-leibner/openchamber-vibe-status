@@ -2,6 +2,13 @@
 
 All notable changes to this project are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses [Semantic Versioning](https://semver.org/). Releases are cut by [release-please](https://github.com/googleapis/release-please) from [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [0.2.1](https://github.com/philipp-leibner/openchamber-vibe-status/compare/v0.2.0...v0.2.1) (2026-12-12)
+
+
+### Bug Fixes
+
+* **windows:** find Vibe's interpreter and uv tool directory ([3bc55e7](https://github.com/philipp-leibner/openchamber-vibe-status/commit/3bc55e75291ef8351990dc3c38319c003b436692))
+
 ## [0.2.0](https://github.com/philipp-leibner/openchamber-vibe-status/compare/v0.1.0...v0.2.0) (2026-12-04)
 
 Supports Mistral Vibe 3.2.
